@@ -1,5 +1,6 @@
 import { daysBetween, isOverdue } from "./dates";
 import { invoiceTotalKobo } from "./summary";
+import { balanceKobo, paidKobo } from "./payments";
 import type { AppData, Client, Invoice } from "./types";
 
 export interface StatementRow {
@@ -44,10 +45,11 @@ export function clientStatement(data: AppData, clientId: string, today: string):
   let billed = 0;
   let paid = 0;
   let overdue = 0;
+  const invById = new Map(invoices.map((i) => [i.id, i]));
   for (const r of rows) {
     billed += r.totalKobo;
-    if (r.status === "paid") paid += r.totalKobo;
-    if (r.overdue) overdue += r.totalKobo;
+    paid += paidKobo(invById.get(r.id)!);
+    if (r.overdue) overdue += balanceKobo(invById.get(r.id)!);
   }
   return { client, rows, billedKobo: billed, paidKobo: paid, outstandingKobo: billed - paid, overdueKobo: overdue };
 }
