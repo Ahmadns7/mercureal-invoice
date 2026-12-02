@@ -6,6 +6,7 @@ import { parseNairaToKobo, parseQuantity } from "../lib/money";
 import { CURRENCIES, PAYMENT_METHODS, type AppData, type Currency, type Invoice, type LineItem } from "../lib/types";
 import { validatePaymentLink } from "../lib/receipt";
 import { paymentMethodLabel } from "../lib/labels";
+import { syncStatus } from "../lib/payments";
 import { todayISO } from "../lib/dates";
 
 interface Props {
@@ -54,7 +55,7 @@ export function InvoiceForm({ data, initial, onSave, onCancel }: Props) {
     const link = validatePaymentLink(paymentLink);
     if (!link.ok) return setError(link.error);
     const number = initial?.number ?? nextInvoiceNumber(data.invoices.map((i) => i.number), Number(issueDate.slice(0, 4)));
-    onSave({
+    onSave(syncStatus({
       id: initial?.id ?? newId(),
       number,
       clientId,
@@ -65,12 +66,13 @@ export function InvoiceForm({ data, initial, onSave, onCancel }: Props) {
       status: initial?.status ?? "unpaid",
       paidDate: initial?.paidDate,
       paymentMethod: initial?.paymentMethod,
+      payments: initial?.payments,
       notes,
       currency,
       paymentLink: link.value || undefined,
       monthlyTemplate: monthlyTemplate || undefined,
       generatedFrom: initial?.generatedFrom,
-    });
+    }));
   }
 
   if (data.clients.length === 0) {

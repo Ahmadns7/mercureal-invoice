@@ -25,6 +25,8 @@ export interface Client {
   name: string;
   email: string;
   address: string;
+  /** Optional WhatsApp number, local (0803…) or international. Used for share links only. */
+  phone?: string;
 }
 
 export interface LineItem {
@@ -33,6 +35,17 @@ export interface LineItem {
   quantity: number;
   /** Minor units of the invoice currency (kobo for NGN, cents for USD). */
   unitPriceKobo: number;
+}
+
+/** One part payment against an invoice, in the invoice's own currency minor units. */
+export interface Payment {
+  id: string;
+  /** The day the money landed, YYYY-MM-DD. */
+  date: string;
+  /** Kobo for NGN, cents for foreign invoices. */
+  amountKobo: number;
+  method: PaymentMethod;
+  note?: string;
 }
 
 export interface Invoice {
@@ -46,6 +59,8 @@ export interface Invoice {
   status: "paid" | "unpaid";
   paidDate?: string;
   paymentMethod?: PaymentMethod;
+  /** Part payments. Missing or empty means the legacy all-or-nothing paid flag applies. */
+  payments?: Payment[];
   notes: string;
   /** Missing means NGN. */
   currency?: Currency;

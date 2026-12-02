@@ -1,15 +1,9 @@
-import { invoiceTotals } from "./money";
 import { addMonths, monthKey } from "./dates";
 import { invoiceCurrency, toNairaKobo } from "./fx";
+import { balanceKobo, invoiceTotalKobo, paidKobo, sortedPayments } from "./payments";
 import { EXPENSE_CATEGORIES, type AppData, type Currency, type ExpenseCategory, type FxRates, type Invoice } from "./types";
 
-/** Invoice total in its own currency's minor units (kobo for NGN, cents for USD). */
-export function invoiceTotalKobo(inv: Invoice): number {
-  return invoiceTotals(
-    inv.items.map((i) => ({ quantity: i.quantity, unitPriceKobo: i.unitPriceKobo })),
-    inv.withVat,
-  ).totalKobo;
-}
+export { invoiceTotalKobo };
 
 /** Invoice total converted to naira kobo at the saved rates. Equal to invoiceTotalKobo for NGN invoices. */
 export function invoiceNgnKobo(inv: Invoice, fxRates?: FxRates): number {
@@ -44,12 +38,18 @@ export function dashboardTotals(data: AppData, today: string): DashboardTotals {
   let paidThisMonth = 0;
   for (const inv of data.invoices) {
     const total = invoiceNgnKobo(inv, data.fxRates);
+    const cur = invoiceCurrency(inv);
+    const received = toNairaKobo(paidKobo(inv), cur, data.fxRates);
+    const remaining = toNairaKobo(balanceKobo(inv), cur, data.fxRates);
     if (monthKey(inv.issueDate) === month) invoiced += total;
-    if (inv.status === "paid") {
-      paid += total;
-      if (inv.paidDate && monthKey(inv.paidDate) === month) paidThisMonth += total;
-    } else {
-      outstanding += total;
+    paid += received;
+    outstanding += remaining;
+    if ((inv.payments ?? []).length > 0) {
+      for (const p of inv.payments!) {
+        if (monthKey(p.date) === month) paidThisMonth += toNairaKobo(p.amountKobo, cur, data.fxRates);
+      }
+    } else if (inv.status === "paid" && inv.paidDate && monthKey(inv.paidDate) === month) {
+      paidThisMonth += total;
     }
   }
   const expenses = data.expenses
@@ -98,8 +98,17 @@ export function monthlySummary(data: AppData, _today?: string): MonthRow[] {
   const row = (m: string) => rows.get(m)!;
   for (const inv of data.invoices) {
     const ngn = invoiceNgnKobo(inv, data.fxRates);
+    const cur = invoiceCurrency(inv);
     row(monthKey(inv.issueDate)).invoicedKobo += ngn;
-    if (inv.status === "paid" && inv.paidDate) row(monthKey(inv.paidDate)).paidKobo += ngn;
+    const payments = sortedPayments(inv);
+    if (payments.length > 0) {
+      for (const p of payments) {
+        const m = monthKey(p.date);
+        if (rows.has(m)) row(m).paidKobo += toNairaKobo(p.amountKobo, cur, data.fxRates);
+      }
+    } else if (inv.status === "paid" && inv.paidDate) {
+      row(monthKey(inv.paidDate)).paidKobo += ngn;
+    }
   }
   for (const e of data.expenses) {
     for (const m of keys) if (appliesIn(e.date, e.recurring, m)) row(m).expensesKobo += e.amountKobo;

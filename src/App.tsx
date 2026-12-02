@@ -1,15 +1,16 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { BankImportPanel } from "./components/BankImport";
 import { ReceiptPanel } from "./components/Receipt";
 import { TaxPanel } from "./components/Tax";
 import { InvoiceForm } from "./components/InvoiceForm";
 import { InvoiceView } from "./components/InvoiceView";
+import { PaymentsPanel, ReceiptView } from "./components/Payments";
 import { AskMyBooks } from "./components/AskMyBooks";
 import { BudgetPanel } from "./components/Budgets";
 import { ClientStatementView } from "./components/ClientStatement";
 import { CategoryDonut, IncomeExpenseChart } from "./components/Charts";
 import { EntriesPanel } from "./components/RecurringForm";
-import { Badge, EmptyState, Field, StatCard, btnDanger, btnPrimary, btnSecondary, card, inputClass } from "./components/ui";
+import { Badge, EmptyState, Field, ProgressBar, StatCard, btnDanger, btnPrimary, btnSecondary, card, inputClass } from "./components/ui";
 import { useAppData } from "./hooks/useAppData";
 import { useTheme } from "./hooks/useTheme";
 import { addMonths, daysBetween, formatDate, formatMonth, isOverdue, monthKey, todayISO } from "./lib/dates";
@@ -17,6 +18,7 @@ import { formatNaira, setDisplayFormat } from "./lib/money";
 import { DEFAULT_FX, rateTable } from "./lib/fx";
 import { paymentMethodLabel } from "./lib/labels";
 import { categoryTotals, dashboardTotals, invoiceTotalKobo, monthlySummary } from "./lib/summary";
+import { balanceKobo, paidRatio, payState, settlePayment, withPayment } from "./lib/payments";
 import { cloneTemplate, hasGeneratedFor, templatesDue } from "./lib/recurring";
 import { saveLastExport, backupDue, daysSinceExport, loadLastExport } from "./lib/backup";
 import { exportJSON, parseImport } from "./lib/storage";
@@ -52,14 +54,32 @@ function applyPrefs(p: Prefs) {
   setDisplayFormat(p.currency === "naira-whole" ? { symbol: "NGN ", wholeUnits: true } : { symbol: "₦", wholeUnits: false });
 }
 
+/** Local-first app: the only thing a lost connection changes is the offline hint. */
+function useOnline() {
+  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine));
+  useEffect(() => {
+    const up = () => setOnline(true);
+    const down = () => setOnline(false);
+    window.addEventListener("online", up);
+    window.addEventListener("offline", down);
+    return () => {
+      window.removeEventListener("online", up);
+      window.removeEventListener("offline", down);
+    };
+  }, []);
+  return online;
+}
+
 export default function App() {
   const { data, update, replace } = useAppData();
   const { theme, toggle } = useTheme();
+  const online = useOnline();
   const [prefs, setPrefs] = useState<Prefs>(() => { const p = loadPrefs(); applyPrefs(p); return p; });
   const [settings, setSettings] = useState<AssistantSettings>(() => loadSettings());
   const [tab, setTab] = useState<Tab>("home");
   const [editing, setEditing] = useState<Invoice | "new" | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<{ invoiceId: string; paymentId?: string } | null>(null);
   const [filter, setFilter] = useState<"all" | "overdue">("all");
   const [importError, setImportError] = useState("");
   const [nowMs] = useState(() => Date.now());
@@ -85,12 +105,20 @@ export default function App() {
   }
 
   function markPaid(id: string, method: PaymentMethod | null) {
+    if (!method && !window.confirm("Clear the payment history and mark this invoice unpaid?")) return;
     update((d) => ({
       ...d,
-      invoices: d.invoices.map((i) =>
-        i.id !== id ? i : method ? { ...i, status: "paid", paidDate: today, paymentMethod: method } : { ...i, status: "unpaid", paidDate: undefined, paymentMethod: undefined },
-      ),
+      invoices: d.invoices.map((i) => {
+        if (i.id !== id) return i;
+        if (!method) return { ...i, status: "unpaid", paidDate: undefined, paymentMethod: undefined, payments: [] };
+        const payment = settlePayment(i, method, today);
+        return payment ? withPayment(i, payment) : i;
+      }),
     }));
+  }
+
+  function savePayment(inv: Invoice) {
+    update((d) => ({ ...d, invoices: d.invoices.map((i) => (i.id === inv.id ? inv : i)) }));
   }
 
   function download() {
@@ -145,7 +173,10 @@ export default function App() {
       <header className="no-print sticky top-0 z-20 border-b border-white/30 bg-white/60 backdrop-blur-xl dark:border-white/10 dark:bg-stone-950/60">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
           <div className="font-bold tracking-tight text-emerald-700 dark:text-emerald-300">MercuReal Invoice</div>
-          <button className={btnSecondary} onClick={toggle} aria-label="Toggle dark mode">{theme === "dark" ? "Light mode" : "Dark mode"}</button>
+          <div className="flex items-center gap-2">
+            {!online && <Badge tone="warn">Offline</Badge>}
+            <button className={btnSecondary} onClick={toggle} aria-label="Toggle dark mode">{theme === "dark" ? "Light mode" : "Dark mode"}</button>
+          </div>
         </div>
         <nav className="mx-auto flex max-w-5xl gap-1 overflow-x-auto px-2 pb-2">
           {TABS.map((t) => (
@@ -204,7 +235,8 @@ export default function App() {
             {data.invoices.length === 0 && <EmptyState text="No invoices yet. Add a client, then create your first invoice." />}
             {visibleInvoices.length === 0 && data.invoices.length > 0 && <EmptyState text="No overdue invoices. Nice." />}
             {visibleInvoices.map((inv) => {
-              const overdue = isOverdue(inv.dueDate, inv.status, today);
+              const state = payState(inv);
+              const overdue = isOverdue(inv.dueDate, inv.status, today) && state !== "paid";
               return (
                 <div key={inv.id} className={card}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -212,15 +244,22 @@ export default function App() {
                       <div className="flex flex-wrap items-center gap-2 font-medium">{inv.number} · {clientName(inv.clientId)} {overdue && <Badge tone="bad">Overdue {daysBetween(inv.dueDate, today)}d</Badge>}</div>
                       <div className="text-sm text-stone-500">Due {formatDate(inv.dueDate)} · {formatNaira(invoiceTotalKobo(inv))}</div>
                       <div className="text-xs">
-                        {inv.status === "paid" ? <span className="text-emerald-700 dark:text-emerald-400">Paid {inv.paidDate ? formatDate(inv.paidDate) : ""} via {paymentMethodLabel(inv.paymentMethod)}</span> : <span className="text-stone-500">Unpaid</span>}
+                        {state === "paid" && <span className="text-emerald-700 dark:text-emerald-400">Paid in full{inv.paidDate ? ` ${formatDate(inv.paidDate)}` : ""} via {paymentMethodLabel(inv.paymentMethod)}</span>}
+                        {state === "partial" && <span className="text-amber-700 dark:text-amber-400">{formatNaira(balanceKobo(inv))} left to pay</span>}
+                        {state === "unpaid" && <span className="text-stone-500">Unpaid</span>}
                       </div>
+                      {state === "partial" && (
+                        <div className="mt-2 w-40">
+                          <ProgressBar ratio={paidRatio(inv)} label={`${Math.round(paidRatio(inv) * 100)}% paid`} />
+                        </div>
+                      )}
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      <button className={btnSecondary} onClick={() => setViewing(inv.id)}>View / print</button>
+                      <button className={btnSecondary} onClick={() => { setViewing(inv.id); setReceipt(null); }}>View / print</button>
                       <button className={btnSecondary} onClick={() => setEditing(inv)}>Edit</button>
-                      {inv.status === "unpaid" ? (
+                      {state !== "paid" ? (
                         <select className={inputClass + " !w-auto"} defaultValue="" onChange={(e) => e.target.value && markPaid(inv.id, e.target.value as PaymentMethod)} aria-label="Mark as paid">
-                          <option value="">Mark paid…</option>
+                          <option value="">Mark fully paid…</option>
                           {PAYMENT_METHODS.map((m) => <option key={m} value={m}>{paymentMethodLabel(m)}</option>)}
                         </select>
                       ) : (
@@ -243,11 +282,28 @@ export default function App() {
 
         {tab === "invoices" && viewingInv && (
           <section className="space-y-3">
-            <div className="no-print flex gap-2">
-              <button className={btnSecondary} onClick={() => setViewing(null)}>Back</button>
-              <button className={btnPrimary} onClick={() => window.print()}>Print / save PDF</button>
-            </div>
-            <InvoiceView invoice={viewingInv} data={data} />
+            {receipt && receipt.invoiceId === viewingInv.id ? (
+              <ReceiptView
+                invoice={viewingInv}
+                client={data.clients.find((c) => c.id === viewingInv.clientId)}
+                payment={(viewingInv.payments ?? []).find((p) => p.id === receipt.paymentId)}
+                onBack={() => setReceipt(null)}
+              />
+            ) : (
+              <>
+                <div className="no-print flex flex-wrap gap-2">
+                  <button className={btnSecondary} onClick={() => setViewing(null)}>Back</button>
+                  <button className={btnPrimary} onClick={() => window.print()}>Print / save PDF</button>
+                </div>
+                <InvoiceView invoice={viewingInv} data={data} />
+                <PaymentsPanel
+                  invoice={viewingInv}
+                  client={data.clients.find((c) => c.id === viewingInv.clientId)}
+                  onChange={savePayment}
+                  onOpenReceipt={(paymentId) => setReceipt({ invoiceId: viewingInv.id, paymentId })}
+                />
+              </>
+            )}
           </section>
         )}
 
@@ -377,15 +433,21 @@ function FxRatesEditor({ current, onSave }: { current?: FxRates; onSave: (r: FxR
 }
 
 function ClientsPanel({ data, update, today }: { data: AppData; update: (fn: (d: AppData) => AppData) => void; today: string }) {
-  const [draft, setDraft] = useState({ name: "", email: "", address: "" });
+  const [draft, setDraft] = useState({ name: "", email: "", phone: "", address: "" });
   const [error, setError] = useState("");
   const [statementFor, setStatementFor] = useState<string | null>(null);
 
   function add() {
     if (!draft.name.trim()) return setError("Name is required.");
-    const c: Client = { id: newId(), name: draft.name.trim(), email: draft.email.trim(), address: draft.address.trim() };
+    const c: Client = {
+      id: newId(),
+      name: draft.name.trim(),
+      email: draft.email.trim(),
+      phone: draft.phone.trim() || undefined,
+      address: draft.address.trim(),
+    };
     update((d) => ({ ...d, clients: [...d.clients, c] }));
-    setDraft({ name: "", email: "", address: "" });
+    setDraft({ name: "", email: "", phone: "", address: "" });
     setError("");
   }
 
@@ -405,6 +467,9 @@ function ClientsPanel({ data, update, today }: { data: AppData; update: (fn: (d:
       <div className={card + " grid gap-3 sm:grid-cols-2"}>
         <Field label="Name"><input className={inputClass} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></Field>
         <Field label="Email"><input className={inputClass} type="email" value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} /></Field>
+        <Field label="WhatsApp / phone (optional)">
+          <input className={inputClass} type="tel" inputMode="tel" placeholder="0803 000 0000" value={draft.phone} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} />
+        </Field>
         <Field label="Address"><textarea className={inputClass} rows={2} value={draft.address} onChange={(e) => setDraft({ ...draft, address: e.target.value })} /></Field>
         <div className="flex items-end"><button className={btnPrimary} onClick={add}>Add client</button></div>
         {error && <div role="alert" className="text-sm text-red-600 sm:col-span-2">{error}</div>}
@@ -415,6 +480,7 @@ function ClientsPanel({ data, update, today }: { data: AppData; update: (fn: (d:
           <div>
             <div className="font-medium">{c.name}</div>
             <div className="text-sm text-stone-500">{c.email}</div>
+            {c.phone && <div className="text-sm text-stone-500">{c.phone}</div>}
             <div className="whitespace-pre-line text-sm text-stone-500">{c.address}</div>
           </div>
           <div className="flex flex-col gap-2">

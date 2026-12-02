@@ -52,6 +52,18 @@ export function parseImport(text: string): AppData | null {
     if (i.status !== "paid" && i.status !== "unpaid") return null;
     if (i.paymentMethod !== undefined && !(PAYMENT_METHODS as readonly unknown[]).includes(i.paymentMethod)) return null;
     if (!Array.isArray(i.items)) return null;
+    // Part payments are optional (older backups have none) but must be well formed when present.
+    if (i.payments !== undefined) {
+      if (!Array.isArray(i.payments)) return null;
+      for (const p of i.payments as Record<string, unknown>[]) {
+        if (!p || typeof p !== "object") return null;
+        if (typeof p.id !== "string" || p.id === "") return null;
+        if (typeof p.date !== "string" || !isValidISODate(p.date)) return null;
+        if (typeof p.amountKobo !== "number" || !Number.isInteger(p.amountKobo) || p.amountKobo <= 0) return null;
+        if (!(PAYMENT_METHODS as readonly unknown[]).includes(p.method)) return null;
+        if (p.note !== undefined && typeof p.note !== "string") return null;
+      }
+    }
   }
   for (const e of d.expenses as Record<string, unknown>[]) {
     if (typeof e.id !== "string" || typeof e.date !== "string" || !isValidISODate(e.date)) return null;
