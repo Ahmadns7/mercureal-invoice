@@ -7,7 +7,12 @@ import { parseSheetRows, parseStatementText } from "./statementText";
  * Word or PDF. Returns null when no transactions were recognised.
  * Throws a plain-language Error for unsupported or unreadable files.
  */
+const MAX_STATEMENT_BYTES = 10 * 1024 * 1024; // 10 MB — statements are small; anything bigger is not one
+
 export async function parseStatementFile(file: File): Promise<ParsedStatement | null> {
+  if (file.size > MAX_STATEMENT_BYTES) {
+    throw new Error("This file is larger than 10 MB. Bank statements are usually well under that — export a shorter date range and try again.");
+  }
   const name = file.name.toLowerCase();
   if (name.endsWith(".csv") || name.endsWith(".txt")) {
     return parseBankStatement(await file.text());
