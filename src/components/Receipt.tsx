@@ -3,7 +3,7 @@ import type { AppData, ExpenseCategory } from "../lib/types";
 import { EXPENSE_CATEGORIES } from "../lib/types";
 import { parseReceiptJson, manualAmount, RECEIPT_PROMPT, type ReceiptFields } from "../lib/receipt";
 import { newId } from "../lib/ids";
-import { loadSettings } from "../lib/assistant/llm";
+import { isValidApiBaseUrl, loadSettings } from "../lib/assistant/llm";
 
 interface Props {
   data: AppData;
@@ -115,7 +115,7 @@ interface AskConfig { baseUrl: string; apiKey: string; model: string }
 /** Read the "Ask my books" provider config from its saved settings. Returns null when no key is set. */
 function readAskConfig(): AskConfig | null {
   const s = loadSettings();
-  if (!s.apiKey.trim() || !s.baseUrl.trim() || !s.model.trim()) return null;
+  if (!s.apiKey.trim() || !s.baseUrl.trim() || !s.model.trim() || !isValidApiBaseUrl(s.baseUrl)) return null;
   return { baseUrl: s.baseUrl, apiKey: s.apiKey.trim(), model: s.model };
 }
 

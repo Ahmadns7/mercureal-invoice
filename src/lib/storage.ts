@@ -51,6 +51,10 @@ export function parseImport(text: string): AppData | null {
     if (typeof i.dueDate !== "string" || !isValidISODate(i.dueDate)) return null;
     if (i.status !== "paid" && i.status !== "unpaid") return null;
     if (i.paymentMethod !== undefined && !(PAYMENT_METHODS as readonly unknown[]).includes(i.paymentMethod)) return null;
+    // A crafted backup must not smuggle a javascript:/data:/http payment link into the Pay button or QR.
+    if (i.paymentLink !== undefined && (typeof i.paymentLink !== "string" || !/^https:\/\//i.test(i.paymentLink))) {
+      delete i.paymentLink;
+    }
     if (!Array.isArray(i.items)) return null;
     // Part payments are optional (older backups have none) but must be well formed when present.
     if (i.payments !== undefined) {
