@@ -28,6 +28,7 @@ export function InvoiceQr({ invoice }: { invoice: Invoice }) {
 }
 
 export function PayButtons({ link }: { link: string }) {
+  if (!/^https:\/\//i.test(link)) return null;
   const [copied, setCopied] = useState(false);
   async function copy() {
     try {

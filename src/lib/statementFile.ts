@@ -53,7 +53,13 @@ async function parsePdf(file: File): Promise<ParsedStatement | null> {
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
   let doc;
   try {
-    doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    doc = await pdfjs.getDocument({
+      data: new Uint8Array(await file.arrayBuffer()),
+      // Statement text extraction needs no PDF JavaScript. Keep it off so a
+      // malicious PDF cannot run script (GHSA-hq66-cqwq-w95j, fixed in pdfjs-dist 6.2.108).
+      enableScripting: false,
+      isEvalSupported: false,
+    } as Parameters<typeof pdfjs.getDocument>[0]).promise;
   } catch {
     throw new Error("This PDF could not be opened. It may be password-protected or damaged.");
   }

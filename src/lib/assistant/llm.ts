@@ -27,6 +27,19 @@ export interface AssistantSettings {
 
 export const ASSISTANT_STORAGE_KEY = "mercureal-invoice:assistant";
 
+/** API keys must never travel over plain http or inside a URL. https only, except a local model server. */
+export function isValidApiBaseUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw.trim().replace(/\/+$/, ""));
+    if (u.username || u.password) return false;
+    if (u.protocol === "https:") return true;
+    const local = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "::1";
+    return u.protocol === "http:" && local;
+  } catch {
+    return false;
+  }
+}
+
 export function defaultSettings(): AssistantSettings {
   const p = PROVIDER_PRESETS[0];
   return { providerId: p.id, baseUrl: p.baseUrl, model: p.model, apiKey: "" };
@@ -100,6 +113,7 @@ export async function streamChat(opts: {
   const doFetch = opts.fetchImpl ?? fetch;
   const base = settings.baseUrl.replace(/\/+$/, "");
   if (!base) throw new Error("Set the API base URL in the assistant settings.");
+  if (!isValidApiBaseUrl(base)) throw new Error("API base URL must start with https:// (http is only allowed for localhost) and must not contain a username or password.");
   if (!settings.apiKey.trim()) throw new Error("Add your API key in the assistant settings.");
   const res = await doFetch(`${base}/chat/completions`, {
     method: "POST",
